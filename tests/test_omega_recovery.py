@@ -51,7 +51,7 @@ class TestRecovery(unittest.TestCase):
         self.assertFalse(list(self.root.glob(".recovery-*")))
     def test_invalid_sqlite_correct_hash(self):
         self.backup.write_bytes(b"x"*512)
-        with self.assertRaises(sqlite3.DatabaseError):
+        with self.assertRaises((ValueError, sqlite3.DatabaseError)):
             restore_rehearsal(self.backup,self.restored,hashlib.sha256(self.backup.read_bytes()).hexdigest())
         self.assertFalse(self.restored.exists())
     def test_missing_source_not_created(self):
@@ -65,3 +65,20 @@ class TestRecovery(unittest.TestCase):
         with self.assertRaises(ValueError): restore_rehearsal(self.src,self.restored,"bad")
     def test_backup_cannot_overwrite_source(self):
         with self.assertRaises(FileExistsError): snapshot(self.src,self.src)
+    def test_sidecar_collision(self):
+        sidecar=Path(str(self.backup)+"-wal")
+        sidecar.write_bytes(b"untouched")
+        with self.assertRaises(FileExistsError): snapshot(self.src,self.backup)
+        self.assertEqual(sidecar.read_bytes(),b"untouched")
+        self.assertFalse(self.backup.exists())
+    def test_wal_mode_restore_rejected(self):
+        self.db.execute("PRAGMA wal_checkpoint(FULL)")
+        self.backup.write_bytes(self.src.read_bytes())
+        with self.assertRaises(ValueError):
+            restore_rehearsal(self.backup,self.restored,hashlib.sha256(self.backup.read_bytes()).hexdigest())
+        self.assertFalse(self.restored.exists())
+    def test_empty_source_rejected(self):
+        empty=self.root/"empty.sqlite"
+        empty.touch()
+        with self.assertRaises(ValueError): snapshot(empty,self.backup)
+        self.assertFalse(self.backup.exists())
