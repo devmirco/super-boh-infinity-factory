@@ -1,0 +1,5 @@
+# Recovery rehearsal candidate
+
+Independent security increment. Use only a trusted, access-controlled local directory on a filesystem supporting atomic hard links. The SQLite backup API copies committed data including WAL; a read-only integrity check and SHA-256 protect against accidental corruption. A restore rehearsal never overwrites a database and must be directed to an isolated new filename. Hashes are not signatures or authorization. The backup may contain confidential data: do not upload actual databases to public GitHub. No production database, paths or credentials are included.
+
+Run python -m unittest discover -s tests -v. The fixtures simulate committed/uncommitted WAL changes, tampering, malformed backups and destination collisions. A deadline bounds the backup progress callback, not all filesystem operations. No automated restore, crash durability guarantee across power loss, RTO/RPO guarantee, Windows host acceptance or production integration is claimed. Actual integration requires an approved local owner, quiescence/reconciliation plan, ACL validation and a separate recovery drill.
