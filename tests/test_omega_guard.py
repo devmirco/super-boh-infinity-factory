@@ -32,3 +32,8 @@ class TestAdmission(unittest.TestCase):
             self.assertFalse(self.decide(**kw).allowed)
     def test_boundary_freshness(self):
         self.assertTrue(self.decide(now=160).allowed)
+    def test_missing_and_oversized(self):
+        self.assertFalse(admission().allowed)
+        self.assertFalse(admission(mode="PLAY").allowed)
+        self.assertFalse(self.decide(cpu=10**1000).allowed)
+        self.assertFalse(self.decide(now=10**1000).allowed)
