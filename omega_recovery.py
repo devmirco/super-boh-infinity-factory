@@ -21,8 +21,8 @@ def _source(path):
 
 def _destination(path):
     p = Path(path)
-    if os.path.lexists(p):
-        raise FileExistsError("destination exists")
+    if any(os.path.lexists(str(p) + suffix) for suffix in ("", "-wal", "-shm", "-journal")):
+        raise FileExistsError("destination or SQLite sidecar exists")
     if not p.parent.is_dir():
         raise ValueError("existing trusted destination directory required")
     return p.parent.resolve() / p.name
@@ -35,6 +35,10 @@ def _digest(path):
     return h.hexdigest()
 
 def _verify_sqlite(path):
+    with open(path, "rb") as f:
+        header = f.read(100)
+    if len(header) != 100 or header[:16] != b"SQLite format 3\x00" or header[18:20] != b"\x01\x01":
+        raise ValueError("standalone rollback-mode SQLite backup required")
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
         if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
             raise ValueError("database integrity failed")
@@ -57,6 +61,9 @@ def snapshot(source, destination, *, timeout=10):
     if type(timeout) not in (int, float) or not 0 < timeout <= 60:
         raise ValueError("invalid timeout")
     src, dst = _source(source), _destination(destination)
+    with open(src, "rb") as f:
+        if f.read(16) != b"SQLite format 3\x00":
+            raise ValueError("invalid SQLite source")
     tmp = _candidate(dst)
     deadline = time.monotonic() + timeout
     def progress(status, remaining, total):
