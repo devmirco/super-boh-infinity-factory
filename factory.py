@@ -1,4 +1,5 @@
 """Generic durable scheduler for explicitly registered handlers."""
+import math
 import sqlite3
 import time
 import uuid
@@ -42,4 +43,31 @@ class Ledger:
         with self.transaction():
             r=self.db.execute("UPDATE task SET state=?,evidence=?,owner=NULL,token=NULL,lease=NULL WHERE id=? AND token=? AND state='RUNNING' AND lease>?",("PASS" if success else "FAILED",evidence,task,token,now))
             if r.rowcount!=1: raise ValueError("stale or invalid lease")
+    def readiness(self, allowed=None, now=None):
+        """Read-only consistent diagnostic. Does not grant claims or change states."""
+        now=time.time() if now is None else now
+        if not isinstance(now,(int,float)) or not math.isfinite(now):
+            raise ValueError("finite clock required")
+        with self.transaction():
+            jobs={i:(s,l) for i,s,l in self.db.execute("SELECT id,state,lease FROM task")}
+            allowed=set(jobs) if allowed is None else set(allowed)
+            if not allowed <= jobs.keys(): raise ValueError("unknown allowed task")
+            deps={i:[] for i in jobs}
+            for i,d in self.db.execute("SELECT task,prerequisite FROM dependency"):
+                deps[i].append(d)
+        blocked={i for i,(s,_) in jobs.items() if s=="FAILED"}
+        while True:
+            new={i for i,(s,_) in jobs.items() if s=="PENDING" and any(d in blocked for d in deps[i])}
+            if new<=blocked: break
+            blocked.update(new)
+        result={}
+        for i,(s,l) in sorted(jobs.items()):
+            if s=="RUNNING" and l<=now: s="EXPIRED_LEASE"
+            elif s=="PENDING":
+                if i in blocked: s="BLOCKED_FAILED_DEPENDENCY"
+                elif any(jobs[d][0]!="PASS" for d in deps[i]): s="WAITING_DEPENDENCIES"
+                elif i not in allowed: s="UNBOUND"
+                else: s="READY"
+            result[i]=s
+        return result
     def close(self): self.db.close()
