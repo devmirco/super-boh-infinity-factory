@@ -45,3 +45,26 @@ class TestLedger(unittest.TestCase):
             self.assertIsNotNone(self.l.claim("one",seconds=1,now=now))
         self.assertIsNone(self.l.claim("one",now=3))
         self.assertEqual(self.l.db.execute("SELECT state FROM task").fetchone()[0],"FAILED")
+
+    def test_readiness_transitive_failure(self):
+        self.l.add("a")
+        self.l.add("b",dependencies=["a"])
+        self.l.add("c",dependencies=["b"])
+        a,t=self.l.claim("one",now=0)
+        self.l.finish(a,t,"failure",False,now=1)
+        self.assertEqual(self.l.readiness(now=2),{"a":"FAILED","b":"BLOCKED_FAILED_DEPENDENCY","c":"BLOCKED_FAILED_DEPENDENCY"})
+    def test_readiness_unbound_and_waiting(self):
+        self.l.add("a")
+        self.l.add("b",dependencies=["a"])
+        self.assertEqual(self.l.readiness([],now=0),{"a":"UNBOUND","b":"WAITING_DEPENDENCIES"})
+        self.assertEqual(self.l.readiness(["a"],now=0)["a"],"READY")
+        self.assertEqual(self.l.db.execute("SELECT state FROM task WHERE id='a'").fetchone()[0],"PENDING")
+    def test_readiness_expired_no_mutation(self):
+        self.l.add("a")
+        self.l.claim("one",seconds=1,now=0)
+        self.assertEqual(self.l.readiness(now=1)["a"],"EXPIRED_LEASE")
+        self.assertEqual(self.l.db.execute("SELECT state FROM task").fetchone()[0],"RUNNING")
+        self.assertEqual(self.l.claim("two",now=1)[0],"a")
+    def test_readiness_invalid_input(self):
+        with self.assertRaises(ValueError): self.l.readiness(["unknown"],now=0)
+        with self.assertRaises(ValueError): self.l.readiness(now=float("nan"))
