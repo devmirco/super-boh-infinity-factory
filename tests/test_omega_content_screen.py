@@ -33,3 +33,6 @@ class TestContentScreen(unittest.TestCase):
     def test_multiple_codes(self):
         result = screen(b"password=fixture\nBearer fixture-not-real")
         self.assertEqual(result.reason_codes, ("SECRET_ASSIGNMENT", "BEARER_MARKER"))
+    def test_adversarial_prefixes(self):
+        self.assertEqual(screen(b"a." * (MAX_BYTES // 2)).status, "NO_KNOWN_PATTERN")
+        self.assertEqual(screen(b"a-" * (MAX_BYTES // 2)).status, "NO_KNOWN_PATTERN")
