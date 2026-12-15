@@ -1,5 +1,4 @@
 """Generic durable scheduler for explicitly registered handlers."""
-import math
 import sqlite3
 import time
 import uuid
@@ -27,31 +26,61 @@ class Ledger:
         with self.transaction():
             self.db.execute("INSERT INTO task(id,priority) VALUES(?,?)",(task,priority))
             self.db.executemany("INSERT INTO dependency VALUES(?,?)",[(task,d) for d in dependencies])
-    def claim(self, owner, seconds=60, now=None):
-        if not owner or not 1<=seconds<=3600: raise ValueError("invalid lease")
+    @staticmethod
+    def _clock(now):
         now=time.time() if now is None else now
+        if type(now) not in (int,float) or not 0<=now<=10**12:
+            raise ValueError("invalid clock")
+        return now
+    @staticmethod
+    def _expiry(now, seconds):
+        if type(seconds) not in (int,float) or not 1<=seconds<=3600:
+            raise ValueError("invalid lease")
+        return now+seconds
+    def _scope(self, allowed):
+        known={i for i, in self.db.execute("SELECT id FROM task")}
+        if allowed is None: return known
+        if isinstance(allowed,(str,bytes)): raise ValueError("invalid allowlist")
+        ids=set()
+        for i in allowed:
+            if type(i) is not str or i not in known:
+                raise ValueError("unknown allowed task")
+            ids.add(i)
+        return ids
+    def claim(self, owner, seconds=60, now=None, allowed=None):
+        """Pass explicit trusted allowlist for scoped workers; None is legacy local maintenance."""
+        if not isinstance(owner,str) or not owner.strip(): raise ValueError("invalid owner")
         with self.transaction():
-            self.db.execute("UPDATE task SET state=CASE WHEN attempts>=3 THEN 'FAILED' ELSE 'PENDING' END,owner=NULL,token=NULL,lease=NULL WHERE state='RUNNING' AND lease<=?",(now,))
-            row=self.db.execute("""SELECT t.id FROM task t WHERE t.state='PENDING' AND NOT EXISTS(SELECT 1 FROM dependency d JOIN task p ON p.id=d.prerequisite WHERE d.task=t.id AND p.state<>'PASS') ORDER BY t.priority,t.id LIMIT 1""").fetchone()
+            now=self._clock(now)
+            expires=self._expiry(now,seconds)
+            allowed=self._scope(allowed)
+            if not allowed: return None
+            expired=[i for i, in self.db.execute("SELECT id FROM task WHERE state='RUNNING' AND lease<=?",(now,)) if i in allowed]
+            self.db.executemany("UPDATE task SET state=CASE WHEN attempts>=3 THEN 'FAILED' ELSE 'PENDING' END,owner=NULL,token=NULL,lease=NULL WHERE id=?",[(i,) for i in expired])
+            row=next((r for r in self.db.execute("""SELECT t.id FROM task t WHERE t.state='PENDING' AND NOT EXISTS(SELECT 1 FROM dependency d JOIN task p ON p.id=d.prerequisite WHERE d.task=t.id AND p.state<>'PASS') ORDER BY t.priority,t.id""") if r[0] in allowed),None)
             if not row: return None
             token=uuid.uuid4().hex
-            self.db.execute("UPDATE task SET state='RUNNING',owner=?,lease=?,token=?,attempts=attempts+1 WHERE id=?",(owner,now+seconds,token,row[0]))
+            self.db.execute("UPDATE task SET state='RUNNING',owner=?,lease=?,token=?,attempts=attempts+1 WHERE id=?",(owner,expires,token,row[0]))
             return row[0],token
     def finish(self, task, token, evidence, success, now=None):
         if success and not evidence: raise ValueError("evidence required")
-        now=time.time() if now is None else now
         with self.transaction():
+            now=self._clock(now)
             r=self.db.execute("UPDATE task SET state=?,evidence=?,owner=NULL,token=NULL,lease=NULL WHERE id=? AND token=? AND state='RUNNING' AND lease>?",("PASS" if success else "FAILED",evidence,task,token,now))
             if r.rowcount!=1: raise ValueError("stale or invalid lease")
+    def heartbeat(self, task, token, seconds=60, now=None):
+        with self.transaction():
+            now=self._clock(now)
+            expires=self._expiry(now,seconds)
+            r=self.db.execute("UPDATE task SET lease=MAX(lease,?) WHERE id=? AND token=? AND state='RUNNING' AND lease>?",(expires,task,token,now))
+            if r.rowcount!=1: raise ValueError("stale or invalid lease")
+            return self.db.execute("SELECT lease FROM task WHERE id=?",(task,)).fetchone()[0]
     def readiness(self, allowed=None, now=None):
         """Read-only consistent diagnostic. Does not grant claims or change states."""
-        now=time.time() if now is None else now
-        if not isinstance(now,(int,float)) or not math.isfinite(now):
-            raise ValueError("finite clock required")
         with self.transaction():
+            now=self._clock(now)
             jobs={i:(s,l) for i,s,l in self.db.execute("SELECT id,state,lease FROM task")}
-            allowed=set(jobs) if allowed is None else set(allowed)
-            if not allowed <= jobs.keys(): raise ValueError("unknown allowed task")
+            allowed=self._scope(allowed)
             deps={i:[] for i in jobs}
             for i,d in self.db.execute("SELECT task,prerequisite FROM dependency"):
                 deps[i].append(d)
