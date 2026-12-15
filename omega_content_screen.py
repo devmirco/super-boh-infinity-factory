@@ -5,9 +5,9 @@ from dataclasses import dataclass
 MAX_BYTES = 256 * 1024
 _PATTERNS = (
     ("PRIVATE_KEY_MARKER", re.compile(r"-----BEGIN[ \t]+(?:[A-Z0-9]+[ \t]+)*PRIVATE[ \t]+KEY-----", re.I)),
-    ("SECRET_ASSIGNMENT", re.compile(r"""(?<![A-Za-z0-9_])["']?(?:[A-Za-z0-9]+[_-])*(?:api[_-]?key|client[_-]?secret|access[_-]?token|refresh[_-]?token|password|passwd|secret|private[_-]?key|auth[_-]?token|authorization)["']?[ \t]*[:=][ \t]*[^\s,;}\]]+""", re.I)),
+    ("SECRET_ASSIGNMENT", re.compile(r"""(?<![A-Za-z0-9_-])["']?(?:[A-Za-z0-9_-]{0,64}[_-])?(?:api[_-]?key|client[_-]?secret|access[_-]?token|refresh[_-]?token|password|passwd|secret|private[_-]?key|auth[_-]?token|authorization)["']?[ \t]*[:=][ \t]*[^\s,;}\]]+""", re.I)),
     ("BEARER_MARKER", re.compile(r"\b(?:bearer|basic)[ \t]+[A-Za-z0-9+/_.=~-]{8,}", re.I)),
-    ("URL_USERINFO", re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s/@:]+:[^\s/@]+@", re.I)),
+    ("URL_USERINFO", re.compile(r"\b[a-z][a-z0-9+.-]{0,15}://[^\s/@:]{1,128}:[^\s/@]{1,512}@", re.I)),
 )
 
 @dataclass(frozen=True)
