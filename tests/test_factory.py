@@ -68,3 +68,28 @@ class TestLedger(unittest.TestCase):
     def test_readiness_invalid_input(self):
         with self.assertRaises(ValueError): self.l.readiness(["unknown"],now=0)
         with self.assertRaises(ValueError): self.l.readiness(now=float("nan"))
+
+    def test_scoped_recovery(self):
+        self.l.add("a")
+        self.l.add("b")
+        a,t=self.l.claim("one",seconds=1,now=0,allowed=["a"])
+        b,u=self.l.claim("two",now=1,allowed=["b"])
+        self.assertEqual(b,"b")
+        self.assertEqual(self.l.readiness(now=1)["a"],"EXPIRED_LEASE")
+        self.assertEqual(self.l.claim("three",now=1,allowed=["a"])[0],"a")
+        with self.assertRaises(ValueError): self.l.heartbeat(a,t,now=1)
+    def test_heartbeat_fencing(self):
+        self.l.add("a")
+        a,t=self.l.claim("one",seconds=10,now=0)
+        self.assertEqual(self.l.heartbeat(a,t,seconds=1,now=2),10)
+        self.assertEqual(self.l.heartbeat(a,t,seconds=10,now=5),15)
+        with self.assertRaises(ValueError): self.l.heartbeat(a,t,now=15)
+    def test_invalid_clock_and_scope(self):
+        self.l.add("a")
+        for value in (True,float("nan"),float("inf"),-1,10**13):
+            with self.assertRaises(ValueError): self.l.claim("one",now=value)
+        for allowed in ("a",["unknown"],[True]):
+            with self.assertRaises(ValueError): self.l.claim("one",now=0,allowed=allowed)
+        for seconds in (True,0.5,3601):
+            with self.assertRaises(ValueError): self.l.claim("one",seconds=seconds,now=0)
+        self.assertEqual(self.l.readiness(now=0),{"a":"READY"})
