@@ -14,8 +14,12 @@ from omega_guard import Decision, admission
 
 def cpu_percent(first, second):
     """GetSystemTimes counters: idle is already included in kernel."""
-    if any(type(x) is not int or x < 0 for x in (*first, *second)):
+    if any(type(v) is not tuple or len(v) != 3 for v in (first, second)):
+        raise ValueError("invalid counter shape")
+    if any(type(x) is not int or not 0 <= x < 2**64 for x in (*first, *second)):
         raise ValueError("invalid counters")
+    if first[0] > first[1] or second[0] > second[1]:
+        raise ValueError("invalid idle counter")
     idle, kernel, user = (b-a for a,b in zip(first, second))
     total = kernel + user
     if min(idle, kernel, user) < 0 or total <= 0 or idle > kernel:
